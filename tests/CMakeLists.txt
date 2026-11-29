@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 project(tests)
 
+# 测试可执行文件统一输出到 tests/bin/（.gitignore 已忽略）。
+# 不设置时产物会落在 build/ 根目录：名为 test 的那个会与 enable_testing() 生成的
+# test 目标重名，Ninja 直接报 “multiple rules generate test”（Makefile 不报错）。
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${ROOT_DIR}/tests/bin)
+
 if (CHEN_BUILD_TESTS)
     # ------------------------------------------------------------------
     # 单元测试：tests/Unit/*.cpp，统一使用 tests/TestHarness.hpp
@@ -54,10 +59,10 @@ if (CHEN_BUILD_TESTS)
     # 手工/联调用的历史测试程序：默认不注册到 CTest（部分用例需要
     # 监听端口或真实数据库），保留 build 能力，产物在 tests/bin/ 手工执行。
     # ------------------------------------------------------------------
-    # 注意：目标名不能叫 test —— enable_testing() 会生成同名 CMake 目标；
-    # 这里用 test_basic，通过 OUTPUT_NAME 保持可执行文件仍叫 test。
+    # 注意：这个可执行文件历史上叫 test，但 enable_testing() 的 CTest 目标也叫 test，
+    # Ninja 会因为“两条规则都产出 test”直接生成失败（multiple rules generate test）。
+    # 产物名一并改成 test_basic，不再产生任何名为 test 的文件。
     chen_add_executable(test_basic "Test.cc" "" "${LIBS}")
-    set_target_properties(test_basic PROPERTIES OUTPUT_NAME test)
     chen_add_executable(test_config "TestConfig.cc" "" "${LIBS}")
     chen_add_executable(test_config_xml "TestConfigXml.cc" "" "${LIBS}")
     chen_add_executable(test_rate_limiter "TestRateLimiter.cc" "" "${LIBS}")

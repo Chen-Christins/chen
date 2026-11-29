@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### 构建（修复）
+
+- **修复** 测试可执行文件统一输出到 `tests/bin/`，并取消 `test_basic` 的 `OUTPUT_NAME test`。此前
+  `tests/CMakeLists.txt` 没有设置 `RUNTIME_OUTPUT_DIRECTORY`，产物全部落在 `build/` 根目录，其中
+  `test_basic`（`OUTPUT_NAME test`）会生成 `build/test`，与 `enable_testing()` 生成的 `test` 目标重名，
+  Ninja 生成阶段直接失败：
+
+  ```text
+  ninja: error: build.ninja:4320: multiple rules generate test
+  ```
+
+  Makefile 生成器不报错，所以这个问题只在换用 Ninja（CLion 等 IDE 默认）时暴露。现在在
+  `tests/CMakeLists.txt` 的 `project(tests)` 之后设置
+  `CMAKE_RUNTIME_OUTPUT_DIRECTORY=${ROOT_DIR}/tests/bin`，与 `CLAUDE.md` / `docs/testing.md` 中写的
+  `tests/bin/test_unit_*` 路径一致；同时该历史用例的产物名从 `test` 改为 `test_basic`，构建树里不再出现
+  名为 `test` 的文件。`bin/module/` 下的模块仍由各自的 `chen_set_target_output_dir()` 覆盖。
+- **修复** 根 `Makefile` 不再假定 Makefile 生成器：`make` / `make <target>` / `make clean` /
+  `make test` / `make test-integration` 全部改为 `cmake --build`（可用 `BUILD_DIR=` 覆盖构建目录），
+  因此在 Ninja 生成的 `build/` 上也能用；`make test` / `make test-all` 会先增量构建再跑 ctest，
+  避免拿旧二进制跑出假失败。
+
 ### 可观测性（新增）
 
 - **新增** `chen::StallDetector`（`src/Util/StallDetector.hpp`）：调度线程 stall 检测。每个调度线程在
