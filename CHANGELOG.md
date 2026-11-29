@@ -24,6 +24,11 @@ All notable changes to this project will be documented in this file.
   `make test` / `make test-integration` 全部改为 `cmake --build`（可用 `BUILD_DIR=` 覆盖构建目录），
   因此在 Ninja 生成的 `build/` 上也能用；`make test` / `make test-all` 会先增量构建再跑 ctest，
   避免拿旧二进制跑出假失败。
+- **变更** `package_sdk.sh` 默认用 Ninja 构建 SDK（`cmake -G Ninja` + `cmake --build`），
+  机器上没有 `ninja` 时自动回退到 CMake 默认生成器（Unix Makefiles）并打印提示；产物路径不变
+  （`lib/`、`bin/`、`tests/bin/`）。
+- **CI** 两个 workflow 的系统依赖里加 `ninja-build`；`test.yml` 的 Configure 步骤改为
+  `cmake -B build -G Ninja ...`，与打包流水线保持一致（GitHub runner 上 Ninja 并行度更好）。
 
 ### 可观测性（新增）
 

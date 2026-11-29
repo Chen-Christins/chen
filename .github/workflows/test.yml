@@ -43,6 +43,7 @@ jobs:
             autoconf \
             automake \
             cmake \
+            ninja-build \
             libboost-all-dev \
             libsqlite3-dev \
             libssl-dev \
@@ -62,8 +63,8 @@ jobs:
           python3 deps.py sync
           echo "$PWD/deps/bin" >> "${GITHUB_PATH}"
 
-      - name: Configure (Debug)
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCHEN_BUILD_TESTS=ON
+      - name: Configure (Debug, Ninja)
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCHEN_BUILD_TESTS=ON
 
       - name: Build (libchen + unit tests + server + test modules)
         # 只构建门禁需要的目标：完整 Release 构建由 package-sdk-ubuntu.yml 覆盖，
