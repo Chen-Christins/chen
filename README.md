@@ -121,7 +121,7 @@ cmake --build build -j$(nproc)
 Debug 构建默认启用测试（`CHEN_BUILD_TESTS`）：
 
 ```bash
-make test                                        # 单元测试 + 冒烟（ctest -L "unit|smoke"）
+make test                                        # 增量构建 + 单测 + 冒烟（ctest -L "unit|smoke"）
 ctest --test-dir build -L unit --output-on-failure
 ```
 

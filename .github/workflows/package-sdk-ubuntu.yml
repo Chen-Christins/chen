@@ -36,6 +36,7 @@ jobs:
             autoconf \
             automake \
             cmake \
+            ninja-build \
             libboost-all-dev \
             libsqlite3-dev \
             libssl-dev \

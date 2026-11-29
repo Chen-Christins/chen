@@ -88,11 +88,17 @@ mkdir -p "${DIST_DIR}/docs"
 mkdir -p "${BUILD_DIR}"
 
 # 构建项目
+# 默认用 Ninja（比 Make 快，且并行度更好）；机器上没有 ninja 时回退到 CMake 默认生成器。
 echo "构建项目..."
-cd "${BUILD_DIR}"
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make -j$(nproc)
-cd ..
+CMAKE_GENERATOR_ARGS=""
+if command -v ninja >/dev/null 2>&1; then
+    echo "使用 Ninja 生成器"
+    CMAKE_GENERATOR_ARGS="-G Ninja"
+else
+    echo "警告: 未找到 ninja，回退到 CMake 默认生成器（Unix Makefiles）"
+fi
+cmake -S . -B "${BUILD_DIR}" ${CMAKE_GENERATOR_ARGS} -DCMAKE_BUILD_TYPE=Release
+cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
 # 复制资源文件
 echo "复制资源文件..."

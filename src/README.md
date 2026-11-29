@@ -83,11 +83,11 @@ make
 # 或
 cmake -B build && cmake --build build -j$(nproc)
 
-# 构建 + 打包 SDK
+# 构建 + 打包 SDK（默认 Ninja，机器上没有 ninja 时回退到 Unix Makefiles）
 ./package_sdk.sh [-v <version>]
 
 # 单元测试（Debug 构建默认启用，产物在 tests/bin/）
-make test              # ctest -L "unit|smoke"
+make test              # 增量构建 + ctest -L "unit|smoke"
 ctest --test-dir build -R test_unit_bytearray -V
 
 # 联调用的历史测试程序（不注册到 CTest，按需手工启动）

@@ -35,7 +35,7 @@ Build outputs: `bin/server` / `bin/orm`, shared libraries → `lib/`, modules �
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build -j"$(nproc)"
-make test                                              # ctest -L "unit|smoke"
+make test                                              # 增量构建 + ctest -L "unit|smoke"
 ctest --test-dir build -L unit --output-on-failure     # 只跑单元测试
 ctest --test-dir build -R test_unit_bytearray -V       # 单个用例
 ```

@@ -184,8 +184,8 @@ chen_add_unit_test(test_unit_bytearray Unit/TestByteArray.cpp)
 
 [`.github/workflows/test.yml`](../.github/workflows/test.yml) 在 push / PR 时执行：
 
-1. 安装系统依赖 + `python3 deps.py sync`
-2. `cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCHEN_BUILD_TESTS=ON`
+1. 安装系统依赖（含 `ninja-build`）+ `python3 deps.py sync`
+2. `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCHEN_BUILD_TESTS=ON`
 3. 定向构建：`chen` + 全部单测（`test_unit_*`）+ `server` + `lifecycle_module` + `drain_test_module`
 4. `ctest -L "unit|smoke" --output-on-failure`
 5. `ctest -L integration --output-on-failure`
@@ -193,6 +193,8 @@ chen_add_unit_test(test_unit_bytearray Unit/TestByteArray.cpp)
 失败时上传 `build/Testing/Temporary/LastTest.log`。
 
 发版流程（`package-sdk-ubuntu.yml`）与测试流程分离：测试失败不会阻塞发包，但合并前必须通过。
+发版流水线调 `make sdk` → `package_sdk.sh`，同样默认用 Ninja 构建（`-G Ninja`），
+机器上没有 `ninja` 时回退到 Unix Makefiles。
 
 ## 历史用例迁移状态
 
