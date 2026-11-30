@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### 数据库（修复）
+
+- **修复** `FoxRedis` / `FoxRedisCluster` 的 `cmd()` 把命令上下文 `FCtx` 放在协程栈上，只把裸指针 `&fctx` 交给
+  Redis 线程。一旦协程从非 Redis 路径被提前唤醒（关闭的 socket 残留事件把 `Fiber::ptr` 重新入队，或超时与应答
+  同时到达），`cmd()` 会先返回、`FCtx` 随栈帧失效，稍后真正的应答在 `CmdCb` 里继续读 `ctx->fctx->fiber`，拿到的
+  已经是释放后的栈内容；`schedule` 之后再 `swapIn` 就会 `jump_fcontext` 到全零上下文，表现为
+  `segfault at 0 ip 0000000000000000`（core 中 `#0 0x0`、`#1 0x0`，callee-saved 寄存器全为 0）。
+  现在 `FCtx` 改为 `std::shared_ptr<FCtx>`，由 `Ctx` 与协程共同持有；唤醒统一收敛到 `WakeFiber()`，
+  用 `woken` 原子量保证应答 / 超时 / 连接不可用三条路径只唤醒一次，重复唤醒只打 WARN 不再二次入队。
+- **测试** 新增 `tests/Unit/TestRedisWake.cpp`：覆盖 `Scheduler::schedule(Fiber::ptr*)` 的 swap 语义——
+  第二次唤醒同一个协程时必须是无操作，不能把已恢复的上下文重新入队。
+
 ### 构建（修复）
 
 - **修复** 测试可执行文件统一输出到 `tests/bin/`，并取消 `test_basic` 的 `OUTPUT_NAME test`。此前

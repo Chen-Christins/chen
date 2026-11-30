@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -170,10 +171,13 @@ private:
 
 private:
     struct FCtx {
+        typedef std::shared_ptr<FCtx> ptr;
         std::string cmd;
-        Scheduler* scheduler;
+        Scheduler* scheduler = nullptr;
         Fiber::ptr fiber;
         ReplyPtr rpy;
+        /// 应答 / 超时 / 连接不可用三条路径都可能唤醒协程，这里保证只唤醒一次
+        std::atomic<bool> woken{false};
     };
 
     struct Ctx {
@@ -183,7 +187,7 @@ private:
         bool timeout;
         FoxRedis* rds;
         std::string cmd;
-        FCtx* fctx;
+        FCtx::ptr fctx;
         FoxThread* thread;
 
         Ctx(FoxRedis* rds);
@@ -194,7 +198,8 @@ private:
     };
 
 private:
-    virtual void pcmd(FCtx* ctx);
+    virtual void pcmd(FCtx::ptr ctx);
+    static void WakeFiber(FCtx::ptr& fctx, ReplyPtr rpy = nullptr);
     bool pinit();
     void delayDelete(redisAsyncContext* c);
     void releaseOnThread();
@@ -251,10 +256,13 @@ public:
 
 private:
     struct FCtx {
+        typedef std::shared_ptr<FCtx> ptr;
         std::string cmd;
-        Scheduler* scheduler;
+        Scheduler* scheduler = nullptr;
         Fiber::ptr fiber;
         ReplyPtr rpy;
+        /// 应答 / 超时 / 连接不可用三条路径都可能唤醒协程，这里保证只唤醒一次
+        std::atomic<bool> woken{false};
     };
     struct Ctx {
         typedef std::shared_ptr<Ctx> ptr;
@@ -262,7 +270,7 @@ private:
         event* ev;
         bool timeout;
         FoxRedisCluster* rds;
-        FCtx* fctx;
+        FCtx::ptr fctx;
         std::string cmd;
         FoxThread* thread;
         void cancelEvent();
@@ -274,7 +282,8 @@ private:
     };
 
 private:
-    virtual void pcmd(FCtx* ctx);
+    virtual void pcmd(FCtx::ptr ctx);
+    static void WakeFiber(FCtx::ptr& fctx, ReplyPtr rpy = nullptr);
     bool pinit();
     void delayDelete(redisAsyncContext* c);
     static void OnAuthCb(redisClusterAsyncContext* c, void* rp, void* priv);

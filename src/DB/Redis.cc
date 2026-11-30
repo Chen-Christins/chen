@@ -582,30 +582,21 @@ void FoxRedis::CmdCb(redisAsyncContext* ac, void* r, void* privdata)
             StringUtil::Replace(ctx->cmd, "\r\n", "\\r\\n");
             ERROR(logger) << "redis cmd: '" << ctx->cmd << "' " << "(" << ac->err << ") " << ac->errstr;
         }
-        if (ctx->fctx->fiber) {
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx);
     } else if (!reply) {
         if (log_enable_) {
             StringUtil::Replace(ctx->cmd, "\r\n", "\\r\\n");
             ERROR(logger) << "redis cmd: '" << ctx->cmd << "' " << "reply: NULL";
         }
-        if (ctx->fctx->fiber) {
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx);
     } else if (reply->type == REDIS_REPLY_ERROR) {
         if (log_enable_) {
             StringUtil::Replace(ctx->cmd, "\r\n", "\\r\\n");
             ERROR(logger) << "redis cmd: '" << ctx->cmd << "' " << "reply: " << reply->str;
         }
-        if (ctx->fctx->fiber) {
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx);
     } else {
-        if (ctx->fctx->fiber) {
-            ctx->fctx->rpy.reset(RedisReplyClone(reply), freeReplyObject);
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx, ReplyPtr(RedisReplyClone(reply), freeReplyObject));
     }
     ctx->cancelEvent();
     delete ctx;
@@ -701,22 +692,22 @@ ReplyPtr FoxRedis::cmd(const char* fmt, va_list ap)
     // ctx->fiber = Fiber::GetThis();
     // ctx->thread = thread_;
 
-    FCtx fctx;
-    fctx.cmd.append(buf, len);
+    auto fctx = std::make_shared<FCtx>();
+    fctx->cmd.append(buf, len);
     free(buf);
-    fctx.scheduler = Scheduler::GetThis();
-    fctx.fiber = Fiber::GetThis();
+    fctx->scheduler = Scheduler::GetThis();
+    fctx->fiber = Fiber::GetThis();
 
-    thread_->dispatch(std::bind(&FoxRedis::pcmd, this, &fctx));
+    thread_->dispatch(std::bind(&FoxRedis::pcmd, this, fctx));
     Fiber::YieldToHold();
-    return fctx.rpy;
+    return fctx->rpy;
 }
 
 ReplyPtr FoxRedis::cmd(const std::vector<std::string>& argv)
 {
     // Ctx::ptr ctx(new Ctx(this));
     // ctx->parts = argv;
-    FCtx fctx;
+    auto fctx = std::make_shared<FCtx>();
     do {
         std::vector<const char*> args;
         std::vector<size_t> args_len;
@@ -730,7 +721,7 @@ ReplyPtr FoxRedis::cmd(const std::vector<std::string>& argv)
             ERROR(logger) << "redis fmt error";
             return nullptr;
         }
-        fctx.cmd.append(buf, len);
+        fctx->cmd.append(buf, len);
         free(buf);
     } while (0);
 
@@ -738,22 +729,38 @@ ReplyPtr FoxRedis::cmd(const std::vector<std::string>& argv)
     // ctx->fiber = Fiber::GetThis();
     // ctx->thread = thread_;
 
-    fctx.scheduler = Scheduler::GetThis();
-    fctx.fiber = Fiber::GetThis();
+    fctx->scheduler = Scheduler::GetThis();
+    fctx->fiber = Fiber::GetThis();
 
-    thread_->dispatch(std::bind(&FoxRedis::pcmd, this, &fctx));
+    thread_->dispatch(std::bind(&FoxRedis::pcmd, this, fctx));
     Fiber::YieldToHold();
-    return fctx.rpy;
+    return fctx->rpy;
 }
 
-void FoxRedis::pcmd(FCtx* fctx)
+void FoxRedis::WakeFiber(FCtx::ptr& fctx, ReplyPtr rpy)
+{
+    if (!fctx) {
+        return;
+    }
+    // 应答、超时、连接不可用三条路径都可能走到这里；只允许唤醒一次
+    if (fctx->woken.exchange(true)) {
+        WARN(logger) << "redis cmd wake twice, cmd=" << fctx->cmd;
+        return;
+    }
+    if (rpy) {
+        fctx->rpy = std::move(rpy);
+    }
+    if (fctx->fiber) {
+        fctx->scheduler->schedule(&fctx->fiber);
+    }
+}
+
+void FoxRedis::pcmd(FCtx::ptr fctx)
 {
     if (status_ == UNCONNECTED) {
         INFO(logger) << "redis (" << host_ << ":" << port_ << ") unconnected " << fctx->cmd;
         init();
-        if (fctx->fiber) {
-            fctx->scheduler->schedule(&fctx->fiber);
-        }
+        WakeFiber(fctx);
         return;
     }
     Ctx* ctx(new Ctx(this));
@@ -886,9 +893,7 @@ void FoxRedis::Ctx::EventCb(int fd, short event, void* d)
         INFO(logger) << "redis cmd: '" << ctx->cmd << "' reach timeout "
                      << (ctx->rds->cmd_timeout_.tv_sec * 1000 + ctx->rds->cmd_timeout_.tv_usec / 1000) << "ms";
     }
-    if (ctx->fctx->fiber) {
-        ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-    }
+    WakeFiber(ctx->fctx);
     ctx->cancelEvent();
     // ctx->ref = nullptr;
 }
@@ -985,32 +990,23 @@ void FoxRedisCluster::CmdCb(redisClusterAsyncContext* ac, void* r, void* privdat
             ERROR(logger) << "redis cmd: '" << ctx->cmd << "' "
                           << "(" << ac->err << ") " << ac->errstr;
         }
-        if (ctx->fctx->fiber) {
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx);
     } else if (!reply) {
         if (log_enable_) {
             StringUtil::Replace(ctx->cmd, "\r\n", "\\r\\n");
             ERROR(logger) << "redis cmd: '" << ctx->cmd << "' "
                           << "reply: NULL";
         }
-        if (ctx->fctx->fiber) {
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx);
     } else if (reply->type == REDIS_REPLY_ERROR) {
         if (log_enable_) {
             StringUtil::Replace(ctx->cmd, "\r\n", "\\r\\n");
             ERROR(logger) << "redis cmd: '" << ctx->cmd << "' "
                           << "reply: " << reply->str;
         }
-        if (ctx->fctx->fiber) {
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx);
     } else {
-        if (ctx->fctx->fiber) {
-            ctx->fctx->rpy.reset(RedisReplyClone(reply), freeReplyObject);
-            ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-        }
+        WakeFiber(ctx->fctx, ReplyPtr(RedisReplyClone(reply), freeReplyObject));
     }
     // ctx->ref = nullptr;
     delete ctx;
@@ -1098,11 +1094,11 @@ ReplyPtr FoxRedisCluster::cmd(const char* fmt, va_list ap)
         ERROR(logger) << "redis fmt error: " << fmt;
         return nullptr;
     }
-    FCtx fctx;
-    fctx.cmd.append(buf, len);
+    auto fctx = std::make_shared<FCtx>();
+    fctx->cmd.append(buf, len);
     free(buf);
-    fctx.scheduler = Scheduler::GetThis();
-    fctx.fiber = Fiber::GetThis();
+    fctx->scheduler = Scheduler::GetThis();
+    fctx->fiber = Fiber::GetThis();
     // Ctx::ptr ctx(new Ctx(this));
     // if(buf) {
     //     ctx->cmd.append(buf, len);
@@ -1112,16 +1108,16 @@ ReplyPtr FoxRedisCluster::cmd(const char* fmt, va_list ap)
     // ctx->fiber = Fiber::GetThis();
     // ctx->thread = thread_;
 
-    thread_->dispatch(std::bind(&FoxRedisCluster::pcmd, this, &fctx));
+    thread_->dispatch(std::bind(&FoxRedisCluster::pcmd, this, fctx));
     Fiber::YieldToHold();
-    return fctx.rpy;
+    return fctx->rpy;
 }
 
 ReplyPtr FoxRedisCluster::cmd(const std::vector<std::string>& argv)
 {
     // Ctx::ptr ctx(new Ctx(this));
     // ctx->parts = argv;
-    FCtx fctx;
+    auto fctx = std::make_shared<FCtx>();
     do {
         std::vector<const char*> args;
         std::vector<size_t> args_len;
@@ -1135,26 +1131,42 @@ ReplyPtr FoxRedisCluster::cmd(const std::vector<std::string>& argv)
             ERROR(logger) << "redis fmt error";
             return nullptr;
         }
-        fctx.cmd.append(buf, len);
+        fctx->cmd.append(buf, len);
         free(buf);
     } while (0);
 
-    fctx.scheduler = Scheduler::GetThis();
-    fctx.fiber = Fiber::GetThis();
+    fctx->scheduler = Scheduler::GetThis();
+    fctx->fiber = Fiber::GetThis();
 
-    thread_->dispatch(std::bind(&FoxRedisCluster::pcmd, this, &fctx));
+    thread_->dispatch(std::bind(&FoxRedisCluster::pcmd, this, fctx));
     Fiber::YieldToHold();
-    return fctx.rpy;
+    return fctx->rpy;
 }
 
-void FoxRedisCluster::pcmd(FCtx* fctx)
+void FoxRedisCluster::WakeFiber(FCtx::ptr& fctx, ReplyPtr rpy)
+{
+    if (!fctx) {
+        return;
+    }
+    // 应答、超时、连接不可用三条路径都可能走到这里；只允许唤醒一次
+    if (fctx->woken.exchange(true)) {
+        WARN(logger) << "redis cluster cmd wake twice, cmd=" << fctx->cmd;
+        return;
+    }
+    if (rpy) {
+        fctx->rpy = std::move(rpy);
+    }
+    if (fctx->fiber) {
+        fctx->scheduler->schedule(&fctx->fiber);
+    }
+}
+
+void FoxRedisCluster::pcmd(FCtx::ptr fctx)
 {
     if (status_ != CONNECTED) {
         INFO(logger) << "redis (" << host_ << ") unconnected " << fctx->cmd;
         init();
-        if (fctx->fiber) {
-            fctx->scheduler->schedule(&fctx->fiber);
-        }
+        WakeFiber(fctx);
         return;
     }
     Ctx* ctx(new Ctx(this));
@@ -1281,9 +1293,7 @@ void FoxRedisCluster::Ctx::EventCb(int fd, short event, void* d)
                      << (ctx->rds->cmd_timeout_.tv_sec * 1000 + ctx->rds->cmd_timeout_.tv_usec / 1000) << "ms";
     }
     ctx->cancelEvent();
-    if (ctx->fctx->fiber) {
-        ctx->fctx->scheduler->schedule(&ctx->fctx->fiber);
-    }
+    WakeFiber(ctx->fctx);
     // ctx->ref = nullptr;
     // delete ctx;
     // ctx->tref = nullptr;
