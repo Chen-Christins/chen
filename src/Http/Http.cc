@@ -206,13 +206,19 @@ std::string HttpRequest::toString() const
 
 void HttpRequest::init()
 {
+    // RFC 7230: HTTP/1.1 默认持久连接，只有显式 close 才断开；HTTP/1.0 默认短连接。
+    // 旧实现只认 "keep-alive"，header 缺失时保留构造默认值（close=true），
+    // 导致所有不发该头的 1.1 客户端（wrk/curl/浏览器等）每个请求都被断开重连。
     std::string conn = getHeader("connection");
-    if (!conn.empty()) {
-        if (strcasecmp(conn.c_str(), "keep-alive") == 0) {
-            close_ = false;
-        } else {
-            close_ = true;
-        }
+    if (conn.empty()) {
+        close_ = (version_ < 0x11);
+    } else if (strcasecmp(conn.c_str(), "keep-alive") == 0) {
+        close_ = false;
+    } else if (strcasecmp(conn.c_str(), "close") == 0) {
+        close_ = true;
+    } else {
+        // Upgrade 等其它取值不改变版本默认语义
+        close_ = (version_ < 0x11);
     }
 }
 
@@ -332,13 +338,19 @@ HttpResponse::HttpResponse(uint8_t version, bool close)
 
 void HttpResponse::init()
 {
+    // RFC 7230: HTTP/1.1 默认持久连接，只有显式 close 才断开；HTTP/1.0 默认短连接。
+    // 旧实现只认 "keep-alive"，header 缺失时保留构造默认值（close=true），
+    // 导致所有不发该头的 1.1 客户端（wrk/curl/浏览器等）每个请求都被断开重连。
     std::string conn = getHeader("connection");
-    if (!conn.empty()) {
-        if (strcasecmp(conn.c_str(), "keep-alive") == 0) {
-            close_ = false;
-        } else {
-            close_ = true;
-        }
+    if (conn.empty()) {
+        close_ = (version_ < 0x11);
+    } else if (strcasecmp(conn.c_str(), "keep-alive") == 0) {
+        close_ = false;
+    } else if (strcasecmp(conn.c_str(), "close") == 0) {
+        close_ = true;
+    } else {
+        // Upgrade 等其它取值不改变版本默认语义
+        close_ = (version_ < 0x11);
     }
 }
 

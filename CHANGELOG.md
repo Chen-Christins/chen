@@ -25,6 +25,19 @@ All notable changes to this project will be documented in this file.
   任务队列保持为空（修复前会入队一份）；`fiber.self_wake_never_runs_twice` 在 4 线程调度器上反复
   “执行中自唤醒 + 让出”，断言同一协程不会并发执行。
 
+### HTTP（修复）
+
+- **修复** `HttpRequest::init()` / `HttpResponse::init()` 只认显式的 `Connection: keep-alive`，header 缺失时
+  保留构造默认值 `close = true`。HTTP/1.1 的默认语义是持久连接，于是所有不发该头的 1.1 客户端
+  （wrk、curl、浏览器、Go/Java 默认 client）都被服务端在每次响应后断开：每条请求都要重新 accept、
+  新建 64KB 协程栈、在 epoll 上增删 fd，再走四次挥手。压测现场的表现是 wrk 3.3k rps / p50 11ms，
+  而同一台机器、同一个二进制、同样并发用 ab（显式发 `Connection: Keep-Alive`）能到 25k~32k rps；
+  服务端 access 日志里的协程号在 ab 下稳定复用（100 条连接 ≈ 100 个协程），在 wrk 下每请求 +1。
+  现在按 RFC 7230 判定：header 缺失时 `close = (version < 1.1)`，`keep-alive` / `close` 大小写不敏感地
+  覆盖默认值，`Upgrade` 等其它取值不改变版本默认语义（WebSocket 握手不再被误打 `close`）。
+- **测试** 新增 `tests/Unit/TestHttpKeepAlive.cpp`：覆盖 1.1 默认长连接、1.0 默认短连接、显式
+  `close` / `keep-alive` 覆盖，以及 `Upgrade` 不被判为关闭。
+
 ### 数据库（修复）
 
 - **修复** `FoxRedis` / `FoxRedisCluster` 的 `cmd()` 把命令上下文 `FCtx` 放在协程栈上，只把裸指针 `&fctx` 交给
