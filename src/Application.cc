@@ -134,6 +134,8 @@ bool Application::run()
 
     ProcessSupervisor supervisor(server_registry_, worker_runtime_);
 
+    supervisor.setAutoRestart(!EnvMgr::GetInstance()->has("s"));
+
     bool ret = start_daemon(
         argc_, argv_,
         [&supervisor, pidfile = pidfile_](int, char**) {

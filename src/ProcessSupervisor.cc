@@ -123,7 +123,7 @@ int ProcessSupervisor::run(const std::string& pidfile)
 
     INFO(logger) << "master: exited";
 
-    return 0;
+    return exit_code_;
 }
 
 int ProcessSupervisor::spawnWorker()
@@ -252,6 +252,15 @@ void ProcessSupervisor::reapWorkers()
         }
 
         if (is_stopping_ || draining) {
+            continue;
+        }
+
+        // -s 前台模式：worker 崩了就跟着退出，把退出码和 core 留给调用方，
+        // 不再无限重启掩盖现场。
+        if (!auto_restart_) {
+            ERROR(logger) << "master: worker pid=" << pid << " crashed unexpectedly, auto restart disabled, exiting";
+            exit_code_ = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+            is_stopping_ = true;
             continue;
         }
 

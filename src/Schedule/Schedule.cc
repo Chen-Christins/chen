@@ -228,14 +228,22 @@ void Scheduler::run()
                 }
                 // 确保任务的fiber或者cb存在
                 ASSERT(it->fiber || it->cb);
-                // 如果fiber正在执行，就跳过
-                if (it->fiber && it->fiber->getState() == Fiber::EXEC) {
+                // 协程还没停稳：要么正在执行，要么正走在 swapOut 的路上。
+                // 此时交给另一个线程执行会让两条执行流共用同一段协程栈，必须等它真正让出
+                if (it->fiber && !it->fiber->isParked()) {
                     ++it;
+                    tickle_me = true;
                     continue;
                 }
                 // 否则就取出任务
                 ft = *it;
                 fibers_.erase(it++);
+                if (ft.fiber) {
+                    // 出队即占有执行权：在到达 swapIn 之前不再算“停稳”，
+                    // 期间收到的唤醒只会记成挂起的唤醒，不会重复入队
+                    ft.fiber->clearQueued();
+                    ft.fiber->clearParked();
+                }
                 // 正在执行任务的线程+1
                 ++active_thread_count_;
                 // 正在执行任务
@@ -256,14 +264,27 @@ void Scheduler::run()
             // 任务执行完成，活跃线程就-1
             --active_thread_count_;
 
-            // 如果线程状态被设置为Ready，那么将其重新加到任务队列中
-            if (ft.fiber->getState() == Fiber::READY) {
-                schedule(ft.fiber);
-            } else if (ft.fiber->getState() != Fiber::TERM && ft.fiber->getState() != Fiber::EXCEPT) {
-                ft.fiber->setState(Fiber::HOLD);
-            }
+            Fiber::ptr fiber = ft.fiber;
             ft.reset();
+            // 状态必须在本线程交出所有权之前落定，parkFiber 之后它就可能被别的线程摘走
+            Fiber::State state = fiber->getState();
+            if (state != Fiber::READY && state != Fiber::TERM && state != Fiber::EXCEPT) {
+                fiber->setState(Fiber::HOLD);
+            }
+            // 无锁快路径：没有待补的唤醒时不会碰 mutex_
+            if (parkFiber(fiber)) {
+                tickle();
+            }
             // 如果任务是cb
+        } else if (ft.fiber) {
+            // 已经结束的协程不会再被执行：还回执行权，并恢复“停稳”标记，
+            // 避免它之后被唤醒时永远挂起
+            ft.fiber->markParked();
+            ft.reset();
+            if (is_active) {
+                --active_thread_count_;
+            }
+            continue;
         } else if (ft.cb) {
             // 如果这个fiber存在, 将其放入回调任务函数
             if (cb_fiber) {
@@ -279,18 +300,22 @@ void Scheduler::run()
             cb_fiber->swapIn();
             // 任务执行完成，活跃线程就-1
             --active_thread_count_;
-            if (cb_fiber->getState() == Fiber::READY) {
-                // 重新放入任务队列
-                schedule(cb_fiber);
-                cb_fiber.reset();
-            } else if (cb_fiber->getState() == Fiber::EXCEPT || cb_fiber->getState() == Fiber::TERM) {
-                cb_fiber->reset(nullptr);
-            } else {
+            bool cb_ready = cb_fiber->getState() == Fiber::READY;
+            bool cb_terminated = cb_fiber->getState() == Fiber::EXCEPT || cb_fiber->getState() == Fiber::TERM;
+            if (!cb_ready && !cb_terminated) {
                 // 此任务后面还会通过ft.fiber被拉起来
                 cb_fiber->setState(Fiber::HOLD);
-                // 释放智能指针，调用下一个就重新再new一个
-                cb_fiber.reset();
             }
+            // 回调里被唤醒（例如 hook 的 sleep/定时器）时，在这里重新入队
+            if (parkFiber(cb_fiber)) {
+                tickle();
+            }
+            if (cb_terminated) {
+                // 结束后复位任务，下一轮复用同一个 Fiber 对象
+                cb_fiber->reset(nullptr);
+            }
+            // 释放智能指针，调用下一个就重新再new一个
+            cb_fiber.reset();
             // 如果没有任务执行
         } else {
             // 如果没有任务且任务任务正在执行
@@ -311,6 +336,9 @@ void Scheduler::run()
             // 将idle_fiber状态设置为HOLD
             if (idle_fiber->getState() != Fiber::TERM && idle_fiber->getState() != Fiber::EXCEPT) {
                 idle_fiber->setState(Fiber::HOLD);
+            }
+            if (parkFiber(idle_fiber)) {
+                tickle();
             }
         }
     }
@@ -346,9 +374,111 @@ void Scheduler::switchTo(int thread)
         if (thread == -1 || thread == GetThreadId()) {
             return;
         }
+        // 同一个调度器内换线程：走唤醒语义，等本协程真正让出之后再落到目标线程
+        schedule(Fiber::GetThis(), thread);
+    } else {
+        // 跨调度器（SchedulerSwitcher 在别的 iom 上执行 close 之类）：
+        // 目标调度器不在本线程的掌控之内，只能先入队；它出队时会检查协程是否停稳，
+        // 没停稳就等下一次，因此不会提前抢跑
+        std::lock_guard lock(mutex_);
+        enqueueFiberNoLock(Fiber::GetThis(), thread);
     }
-    schedule(Fiber::GetThis(), thread);
     Fiber::YieldToHold();
+}
+
+bool Scheduler::doSchedule(const Fiber::ptr& fiber, int thread)
+{
+    return wakeFiberNoLock(fiber, thread);
+}
+
+bool Scheduler::doSchedule(Fiber::ptr* fiber, int thread)
+{
+    bool need_tickle = fibers_.empty();
+    if (fiber) {
+        Fiber::ptr tmp;
+        tmp.swap(*fiber);
+        need_tickle = wakeFiberNoLock(tmp, thread);
+    }
+    return need_tickle;
+}
+
+bool Scheduler::doSchedule(const std::function<void()>& cb, int thread)
+{
+    bool need_tickle = fibers_.empty();
+    if (cb) {
+        fibers_.push_back(FiberAndThread(cb, thread));
+    }
+    return need_tickle;
+}
+
+bool Scheduler::doSchedule(std::function<void()>* cb, int thread)
+{
+    bool need_tickle = fibers_.empty();
+    if (cb && *cb) {
+        fibers_.push_back(FiberAndThread(cb, thread));
+    }
+    return need_tickle;
+}
+
+bool Scheduler::enqueueFiberNoLock(const Fiber::ptr& fiber, int thread)
+{
+    if (!fiber) {
+        return false;
+    }
+    // 同一个协程在任务队列里最多只留一份
+    if (!fiber->markQueued()) {
+        return false;
+    }
+    bool need_tickle = fibers_.empty();
+    fibers_.push_back(FiberAndThread(fiber, thread));
+    return need_tickle;
+}
+
+bool Scheduler::wakeFiberNoLock(const Fiber::ptr& fiber, int thread)
+{
+    if (!fiber) {
+        return false;
+    }
+    // 先记录挂起的唤醒，再看协程是否已经停稳：顺序反过来会漏掉“刚停稳”的那一次唤醒
+    fiber->addPending();
+    fiber->setPendingThread(thread);
+    if (fiber->isParked()) {
+        // 停稳了就地入队；如果停稳的一方已经把这次挂起唤醒消费掉，我们这里就拿不到
+        if (fiber->takePending()) {
+            return enqueueFiberNoLock(fiber, fiber->takePendingThread());
+        }
+    }
+    // 没停稳（还在执行，或者正走在 swapOut 的路上）：唤醒先挂起，
+    // 由调度线程在 swapIn() 返回后重新入队，避免两条执行流共用同一段协程栈
+    return false;
+}
+
+bool Scheduler::parkFiber(const Fiber::ptr& fiber)
+{
+    if (!fiber) {
+        return false;
+    }
+    // 先读终态再标记停稳：markParked 之后别的线程就可能把它摘走并改写 state_
+    Fiber::State state = fiber->getState();
+    bool ready = state == Fiber::READY;
+    bool terminated = state == Fiber::TERM || state == Fiber::EXCEPT;
+
+    // 快路径：这里只有一个原子置位。停稳本身不需要 mutex_，
+    // 只有“执行期间收到过唤醒，需要在这里补入队”时才加锁
+    fiber->markParked();
+    bool pending = fiber->takePending();
+    int pending_thread = pending ? fiber->takePendingThread() : -1;
+
+    if (terminated || (!pending && !ready)) {
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    if (pending) {
+        // 执行期间收到过唤醒，虽然已经自己让出，也要保证它被重新排上
+        return enqueueFiberNoLock(fiber, pending_thread);
+    }
+    // YieldToReady：让出后立刻重新排队
+    return enqueueFiberNoLock(fiber, -1);
 }
 
 size_t Scheduler::getTaskCount()

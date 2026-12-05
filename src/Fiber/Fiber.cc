@@ -95,6 +95,8 @@ void Fiber::reset(std::function<void()> task)
     ctx_ = boost::context::detail::make_fcontext(stack_top, stacksize_, &Fiber::MainFunc);
     caller_ = nullptr;
     state_ = INIT;
+    // 复用协程时丢掉上一轮遗留的挂起唤醒，避免它一入队就被立刻再拉起一次
+    flags_.fetch_and(~kPending, std::memory_order_acq_rel);
 }
 
 // 切换到当前协程执行
@@ -104,6 +106,9 @@ void Fiber::swapIn()
     SetThis(this);
     ASSERT(state_ != EXEC);
     state_ = EXEC;
+    // 真正跳进协程栈之前撤销“停稳”标记：此后收到的唤醒只能记成挂起的唤醒，
+    // 否则调度线程会在本线程还在这段栈上执行 swapOut 时把协程交给另一个线程
+    clearParked();
     boost::context::detail::transfer_t t = boost::context::detail::jump_fcontext(ctx_, this);
     ctx_ = t.fctx;
 }

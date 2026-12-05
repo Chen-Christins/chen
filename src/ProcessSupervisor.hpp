@@ -35,6 +35,12 @@ public:
     ProcessSupervisor(ServerRegistry::ptr registry, WorkerRuntime::ptr worker);
 
     /**
+     * @brief 设置 worker 意外退出时是否自动重启
+     * @param v true 自动重启（-d，默认）；false 直接退出（-s 前台调试）
+     */
+    void setAutoRestart(bool v) { auto_restart_ = v; }
+
+    /**
      * @brief master 主入口：创建 server、写 pidfile、fork 并监督 worker
      * @param pidfile pid 文件路径（启动时写入，退出时删除）
      * @return int 进程退出码
@@ -100,6 +106,10 @@ private:
     std::string pidfile_;
     /// master 是否正在停止（停止期间不再重启崩溃的 worker）
     bool is_stopping_ = false;
+    /// worker 意外退出时是否自动重启（-s 前台模式关闭，便于拿到退出码和 core）
+    bool auto_restart_ = true;
+    /// master 的退出码（关闭自动重启时取 worker 的退出码）
+    int exit_code_ = 0;
     /// master 屏蔽并统一处理的信号集（SIGHUP/SIGTERM/SIGINT/SIGCHLD）
     sigset_t sigset_;
     /// 等待期间收到 SIGHUP，待主循环处理的重载请求

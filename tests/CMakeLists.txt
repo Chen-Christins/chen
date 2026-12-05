@@ -47,6 +47,7 @@ if (CHEN_BUILD_TESTS)
     chen_add_unit_test(test_unit_querybuilder Unit/TestQueryBuilder.cpp)
     chen_add_unit_test(test_unit_mutex Unit/TestMutex.cpp)
     chen_add_unit_test(test_unit_rediswake Unit/TestRedisWake.cpp)
+    chen_add_unit_test(test_unit_fiberwake Unit/TestFiberWake.cpp)
     chen_add_unit_test(test_unit_stalldetector Unit/TestStallDetector.cpp)
     # ORM 生成器不在 libchen 中，单独编译 orm 源码
     chen_add_unit_test(test_unit_ormgen

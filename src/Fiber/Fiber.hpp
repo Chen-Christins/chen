@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -108,6 +109,66 @@ public:
     uint64_t getId() const { return id_; }
 
 public:
+    /// 调度状态位：协程已经停在 swapOut 里，可以被别的线程接管
+    /// @details 这个位为 0 时，协程要么正在执行，要么正走在 swapOut 的路上：
+    ///          此时把它交给第二个线程执行，会让两条执行流跑同一段栈。
+    static constexpr uint32_t kParked = 1u << 0;
+    /// 协程运行期间收到过唤醒请求，等它真正停稳之后需要重新入队
+    static constexpr uint32_t kPending = 1u << 1;
+    /// 协程当前占着调度器任务队列里的一个位置（保证同一协程最多被排一次）
+    static constexpr uint32_t kQueued = 1u << 2;
+
+    /**
+     * @brief 协程是否已经停稳（可以安全地被唤醒入队）
+     */
+    bool isParked() const { return (flags_.load(std::memory_order_acquire) & kParked) != 0; }
+
+    /**
+     * @brief 协程即将进入执行态，撤销“可被唤醒”标记
+     * @details 由 Fiber::swapIn() 在跳进协程栈之前调用，也用于出队时抢占执行权
+     */
+    void clearParked() { flags_.fetch_and(~kParked, std::memory_order_acq_rel); }
+
+    /**
+     * @brief 标记协程已经停稳
+     * @pre 只能在 swapIn() 返回之后调用（此时协程确实停在 swapOut 里）
+     * @return 置位前的状态位
+     */
+    uint32_t markParked() { return flags_.fetch_or(kParked, std::memory_order_acq_rel); }
+
+    /**
+     * @brief 登记一次唤醒请求（协程还没停稳时使用，直接入队会导致双重执行）
+     */
+    void addPending() { flags_.fetch_or(kPending, std::memory_order_acq_rel); }
+
+    /**
+     * @brief 消费挂起的唤醒请求
+     * @return true 表示确实有挂起的唤醒
+     */
+    bool takePending() { return (flags_.fetch_and(~kPending, std::memory_order_acq_rel) & kPending) != 0; }
+
+    /**
+     * @brief 记录挂起的唤醒希望落在哪个调度线程（-1 表示任意），供 switchTo 使用
+     */
+    void setPendingThread(int thread) { pending_thread_.store(thread, std::memory_order_release); }
+
+    /**
+     * @brief 取走挂起唤醒的目标线程，并复位为 -1
+     */
+    int takePendingThread() { return pending_thread_.exchange(-1, std::memory_order_acq_rel); }
+
+    /**
+     * @brief 标记协程已进入调度队列
+     * @return true 表示本次是首次入队，false 表示队列里已经有一份
+     */
+    bool markQueued() { return (flags_.fetch_or(kQueued, std::memory_order_acq_rel) & kQueued) == 0; }
+
+    /**
+     * @brief 标记协程已离开调度队列
+     */
+    void clearQueued() { flags_.fetch_and(~kQueued, std::memory_order_acq_rel); }
+
+public:
     /**
      * @brief 将静态局部变量t_fiber设置为f
      * @param f 一个Fiber*类型的裸指针
@@ -195,6 +256,10 @@ private:
     std::function<void()> task_;
     /// 是否为主协程（线程原生栈）
     bool is_main_ = false;
+    /// 调度状态位（kParked / kPending / kQueued），协程所在线程与唤醒线程会并发读写
+    std::atomic<uint32_t> flags_{kParked};
+    /// 挂起唤醒的目标调度线程（-1 表示任意），跨线程 switchTo 用
+    std::atomic<int> pending_thread_{-1};
 };
 
 } // namespace chen

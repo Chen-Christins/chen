@@ -99,6 +99,12 @@ public:
 
     void switchTo(int thread = -1);
 
+    /**
+     * @brief 获取待调度任务数量
+     * @return size_t 当前任务队列长度
+     */
+    size_t getTaskCount();
+
     std::ostream& dump(std::ostream& os);
 
 protected:
@@ -142,25 +148,52 @@ protected:
      */
     bool hasIdleThreads() { return idle_thread_count_ > 0; }
 
-    /**
-     * @brief 获取待调度任务数量
-     * @return size_t 当前任务队列长度
-     */
-    size_t getTaskCount();
-
 private:
-    /// 协程调度启动(无锁的), 主要是检查任务队列是否还有任务，没有就添加，否则tickle一下
+    /// 协程调度启动(无锁的)：按入参类型分派到具体的入队逻辑
     template <class FiberOrCb>
     bool scheduleNoLock(FiberOrCb fc, int thread)
     {
-        /* 是否需要通知一下, 为空就需要插入之后直接开始调度 */
-        bool need_tickle = fibers_.empty();
-        FiberAndThread ft(fc, thread);
-        if (ft.fiber || ft.cb) {
-            fibers_.push_back(ft);
-        }
-        return need_tickle;
+        return doSchedule(fc, thread);
     }
+
+    /// 协程以值传入：走唤醒语义，只有已经停稳的协程才真正入队
+    bool doSchedule(const Fiber::ptr& fiber, int thread);
+
+    /// 协程以指针传入：先交换所有权，再走唤醒语义
+    bool doSchedule(Fiber::ptr* fiber, int thread);
+
+    /// 任务函数以值传入
+    bool doSchedule(const std::function<void()>& cb, int thread);
+
+    /// 任务函数以指针传入：先交换所有权，再入队
+    bool doSchedule(std::function<void()>* cb, int thread);
+
+    /**
+     * @brief 把已经停稳的协程放进任务队列(无锁)
+     * @param thread 指定执行线程，-1 表示任意线程
+     * @return 入队前任务队列是否为空(为空说明调用方需要 tickle 一下)
+     */
+    bool enqueueFiberNoLock(const Fiber::ptr& fiber, int thread);
+
+    /**
+     * @brief 唤醒一个协程(无锁)
+     * @details 协程只有停稳在 swapOut 里才能被别的线程接管。没停稳时只记录
+     *          一次挂起的唤醒，由调度线程在 swapIn() 返回后重新入队，
+     *          避免同一个协程栈被两条执行流同时使用
+     * @param thread 期望的执行线程，-1 表示任意线程
+     * @return 入队前任务队列是否为空
+     */
+    bool wakeFiberNoLock(const Fiber::ptr& fiber, int thread);
+
+    /**
+     * @brief 协程已经停在 swapOut 里之后调用：标记停稳，并处理执行期间收到的唤醒
+     * @details 如果执行期间收到过唤醒(kPending)，在这里重新入队，保证被唤醒的协程不会丢失；
+     *          READY 状态的协程（YieldToReady）同样在这里重新入队
+     * @note 只能由刚执行完该协程的调度线程调用，调用方**不得**持有 mutex_。
+     *       标记停稳是无锁的，只有需要补入队时才在内部加锁
+     * @return 是否需要调用方 tickle 一下
+     */
+    bool parkFiber(const Fiber::ptr& fiber);
 
 private:
     struct FiberAndThread {

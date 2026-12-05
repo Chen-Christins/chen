@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### 协程调度（修复）
+
+- **修复** `Scheduler::schedule()` 无条件把协程放进任务队列，而 `Fiber::YieldToHold()` / `YieldToReady()`
+  是先发布 `HOLD` / `READY` 状态、再 `swapOut()`。两者之间没有任何屏障：唤醒方（Redis 应答线程、定时器、
+  `epoll` 事件、`Future`/`Mutex` 唤醒）只要在这个窗口里调一次 `schedule()`，协程就会以“已让出”的身份被别的
+  调度线程摘走并 `swapIn()`，与正在执行 `swapOut()` 的原线程同时跑同一段协程栈。
+  压测现场的表现是 worker 随机 `SIGSEGV`：`$_siginfo.si_code == 2`（`SEGV_ACCERR`）、`$pc` 落在协程自己的栈
+  区间内部、栈上只有可读无符号的数据，且同一段的线程栈顶还留着另一个线程 `Fiber::swapOut()` 的返回地址；
+  `bt` 在 frame 0 就断掉，`x29` 是堆地址（被覆盖的 caller frame pointer），`info threads` 显示崩在 `io_*`
+  调度线程里、协程栈用量只有几 KB，与栈溢出无关。线上 `116aed1` 的 `Fiber::swapIn()` 只有 `ASSERT(state_ != EXEC)`，
+  拦不住“两条线程同时进入同一协程”的情况。
+  现在 `Fiber` 增加一个原子状态位：只在协程确实停在 `swapOut` 里时为“已停稳”；`Scheduler::schedule()`
+  只在停稳时入队，否则记录一次挂起唤醒（`kPending`），由调度线程在 `swapIn()` 返回后统一重新入队，
+  并用 `kQueued` 保证同一协程在队列里最多一份。`switchTo()` 的跨调度器迁移（`SchedulerSwitcher`）
+  仍走立即入队，目标调度器出队时会等协程停稳再执行。
+- **性能** 停稳路径（`Scheduler::parkFiber()`）走无锁快路径：常规让出只做一个原子置位，只有执行期间收到过
+  唤醒、或 `YieldToReady` 需要重新排队时才拿调度器的 `mutex_`，避免每次协程让出都产生一次全局锁争用。
+- **测试** 新增 `tests/Unit/TestFiberWake.cpp`：`fiber.self_wake_is_deferred` 断言协程执行期间唤醒自己时
+  任务队列保持为空（修复前会入队一份）；`fiber.self_wake_never_runs_twice` 在 4 线程调度器上反复
+  “执行中自唤醒 + 让出”，断言同一协程不会并发执行。
+
 ### 数据库（修复）
 
 - **修复** `FoxRedis` / `FoxRedisCluster` 的 `cmd()` 把命令上下文 `FCtx` 放在协程栈上，只把裸指针 `&fctx` 交给
