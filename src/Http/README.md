@@ -42,8 +42,8 @@ auto msg = conn->recvMessage();
 - `HttpServer` 继承 `TcpServer`：`handleClient` 先探测 h2c preface / 按 `type: http2` 决定协议，
   再创建 `HttpSession`（HTTP/1.1）或 `H2Session`（HTTP/2）
 - Servlet 分发：路径匹配 → Handler 回调
-- 静态文件服务（Range/ETag）、中间件 Filter 链、响应压缩**都还没有实现**，计划见
-  [`docs/v1.7.0-plan.md`](../../docs/v1.7.0-plan.md)；当前需要时用 `FunctionServlet` 或自定义 `Servlet` 自己写
+- 静态文件服务（Range/ETag）、中间件 Filter 链、响应压缩**都还没有实现**，规划见
+  [`docs/roadmap.md`](../../docs/roadmap.md) 的 v1.7.0 章节；当前需要时用 `FunctionServlet` 或自定义 `Servlet` 自己写
 
 ## 异步请求（HttpClient）
 

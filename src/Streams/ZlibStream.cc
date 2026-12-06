@@ -17,13 +17,32 @@ ZlibStream::ptr ZlibStream::CreateDeflate(bool encode, uint32_t buff_size)
     return Create(encode, buff_size, DEFLATE);
 }
 
-ZlibStream::ptr ZlibStream::Create(bool encode, uint32_t buff_size, Type type, int level, int window_bits, int memlevel, Strategy strategy)
+ZlibStream::ptr ZlibStream::Create(const ZlibStreamConf& conf)
 {
-    ZlibStream::ptr rt(new ZlibStream(encode, buff_size));
-    if (rt->init(type, level, window_bits, memlevel, strategy) == Z_OK) {
+    ZlibStream::ptr rt = std::make_shared<ZlibStream>(conf.encode, conf.buff_size);
+    if (rt->init(conf.type, conf.level, conf.window_bits, conf.memlevel, conf.strategy) == Z_OK) {
         return rt;
     }
     return nullptr;
+}
+
+ZlibStream::ptr ZlibStream::Create(bool encode,
+    uint32_t buff_size,
+    Type type,
+    int level,
+    int window_bits,
+    int memlevel,
+    Strategy strategy)
+{
+    ZlibStreamConf conf;
+    conf.encode = encode;
+    conf.buff_size = buff_size;
+    conf.type = type;
+    conf.level = level;
+    conf.window_bits = window_bits;
+    conf.memlevel = memlevel;
+    conf.strategy = strategy;
+    return Create(conf);
 }
 
 ZlibStream::ZlibStream(bool encode, uint32_t buff_size)

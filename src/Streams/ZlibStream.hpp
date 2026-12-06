@@ -13,6 +13,8 @@
 
 namespace chen {
 
+struct ZlibStreamConf;
+
 class ZlibStream : public Stream {
 public:
     typedef std::shared_ptr<ZlibStream> ptr;
@@ -41,6 +43,10 @@ public:
     static ZlibStream::ptr CreateGzip(bool encode, uint32_t buff_size = 4096);
     static ZlibStream::ptr CreateZlib(bool encode, uint32_t buff_size = 4096);
     static ZlibStream::ptr CreateDeflate(bool encode, uint32_t buff_size = 4096);
+    /// 用参数结构体创建（推荐）
+    static ZlibStream::ptr Create(const ZlibStreamConf& conf);
+
+    /// 兼容旧签名，新代码建议使用 ZlibStreamConf 版本
     static ZlibStream::ptr Create(
         bool encode,
         uint32_t buff_size = 4096,
@@ -95,6 +101,29 @@ private:
     uint64_t output_size_ = 0;
     /// 解码输出上限
     uint64_t max_output_ = ~0ull;
+};
+
+/**
+ * @brief ZlibStream 构造参数
+ * @note 定义在类之后，字段依赖 ZlibStream 的枚举
+ */
+struct ZlibStreamConf {
+    typedef std::shared_ptr<ZlibStreamConf> ptr;
+
+    /// true=压缩，false=解压
+    bool encode = true;
+    /// 每次编码/解码的缓冲区大小
+    uint32_t buff_size = 4096;
+    /// 压缩格式
+    ZlibStream::Type type = ZlibStream::DEFLATE;
+    /// 压缩级别，默认 zlib 默认级别
+    int level = ZlibStream::DEFAULT_COMPRESSION;
+    /// 窗口大小（8~15），DEFLATE 会转换为负值
+    int window_bits = 15;
+    /// 内存级别（1~9）
+    int memlevel = 8;
+    /// 压缩策略
+    ZlibStream::Strategy strategy = ZlibStream::DEFAULT;
 };
 
 } // namespace chen

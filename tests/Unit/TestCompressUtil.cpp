@@ -14,12 +14,12 @@
 #include "src/Streams/ZlibStream.hpp"
 #include "src/Util/CompressUtil.hpp"
 
-#include <cstddef>
 #include <string>
 
 using chen::ByteArray;
 using chen::CompressUtil;
 using chen::ZlibStream;
+using chen::ZlibStreamConf;
 
 namespace {
 
@@ -88,6 +88,55 @@ CHEN_TEST(zlibstream, decode_output_limit_aborts_midway)
     // 应在解压过程中就因为超过上限而失败，而不是先解出 64KB 再检查
     CHEN_CHECK_EQ(decoder->write(encoded, static_cast<size_t>(-1)), Z_DATA_ERROR);
     CHEN_CHECK(decoder->getOutputSize() >= 1024);
+}
+
+CHEN_TEST(zlibstream, create_with_conf_roundtrip)
+{
+    const std::string raw = MakeRaw(64 * 1024);
+
+    ZlibStreamConf enc_conf;
+    enc_conf.encode = true;
+    enc_conf.type = ZlibStream::GZIP;
+    enc_conf.level = ZlibStream::BEST_COMPRESSION;
+    enc_conf.strategy = ZlibStream::FILTERED;
+
+    auto encoder = ZlibStream::Create(enc_conf);
+    CHEN_CHECK(encoder != nullptr);
+    CHEN_CHECK_EQ(encoder->write(raw.data(), raw.size()), Z_OK);
+    CHEN_CHECK_EQ(encoder->flush(), Z_OK);
+
+    ZlibStreamConf dec_conf;
+    dec_conf.encode = false;
+    dec_conf.type = ZlibStream::GZIP;
+
+    auto decoder = ZlibStream::Create(dec_conf);
+    CHEN_CHECK(decoder != nullptr);
+    CHEN_CHECK_EQ(decoder->write(encoder->getByteArray(), static_cast<size_t>(-1)), Z_OK);
+    CHEN_CHECK_EQ(decoder->getResult(), raw);
+}
+
+CHEN_TEST(zlibstream, conf_matches_legacy_create)
+{
+    const std::string raw = MakeRaw(4096);
+
+    ZlibStreamConf conf;
+    conf.encode = true;
+    conf.type = ZlibStream::GZIP;
+    conf.level = 6;
+    conf.strategy = ZlibStream::FILTERED;
+
+    auto by_conf = ZlibStream::Create(conf);
+    CHEN_CHECK(by_conf != nullptr);
+    CHEN_CHECK_EQ(by_conf->write(raw.data(), raw.size()), Z_OK);
+    CHEN_CHECK_EQ(by_conf->flush(), Z_OK);
+
+    auto by_legacy = ZlibStream::Create(true, 4096, ZlibStream::GZIP, 6, 15, 8, ZlibStream::FILTERED);
+    CHEN_CHECK(by_legacy != nullptr);
+    CHEN_CHECK_EQ(by_legacy->write(raw.data(), raw.size()), Z_OK);
+    CHEN_CHECK_EQ(by_legacy->flush(), Z_OK);
+
+    // 参数一致时两条路径必须产出同一份压缩数据
+    CHEN_CHECK_EQ(by_conf->getResult(), by_legacy->getResult());
 }
 
 CHEN_TEST_MAIN()

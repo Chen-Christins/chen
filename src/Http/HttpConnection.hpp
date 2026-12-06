@@ -213,10 +213,35 @@ private:
     uint64_t request_ = 0;
 };
 
+/**
+ * @brief 连接池构造参数
+ */
+struct HttpConnectionPoolConf {
+    typedef std::shared_ptr<HttpConnectionPoolConf> ptr;
+
+    /// 目标主机
+    std::string host;
+    /// Host 头/SNI 使用的虚拟主机，为空时取 host
+    std::string vhost;
+    /// 目标端口
+    int32_t port = 80;
+    /// 池内最大连接数
+    uint32_t max_size = 8;
+    /// 连接最长存活时间（毫秒）
+    uint32_t max_alive_time = 30 * 1000;
+    /// 单条连接最大复用次数
+    uint32_t max_request = 100;
+    /// 是否使用 TLS
+    bool ssl = false;
+};
+
 class HttpConnectionPool {
 public:
     typedef std::shared_ptr<HttpConnectionPool> ptr;
 
+    explicit HttpConnectionPool(const HttpConnectionPoolConf& conf);
+
+    /// 兼容旧签名，新代码建议使用 HttpConnectionPoolConf 版本
     HttpConnectionPool(
         const std::string& host,
         const std::string& vhost,

@@ -62,9 +62,15 @@ HttpConnectionPool::ptr getPool(const Uri::ptr& uri)
         return it->second;
     }
 
-    HttpConnectionPool::ptr pool = std::make_shared<HttpConnectionPool>(
-        uri->getHost(), uri->getHost(), uri->getPort(), g_clientPoolSize->getValue(), g_clientPoolMaxAlive->getValue(),
-        g_clientPoolMaxRequest->getValue(), scheme == "https");
+    HttpConnectionPoolConf conf;
+    conf.host = uri->getHost();
+    conf.vhost = uri->getHost();
+    conf.port = uri->getPort();
+    conf.max_size = g_clientPoolSize->getValue();
+    conf.max_alive_time = g_clientPoolMaxAlive->getValue();
+    conf.max_request = g_clientPoolMaxRequest->getValue();
+    conf.ssl = (scheme == "https");
+    HttpConnectionPool::ptr pool = std::make_shared<HttpConnectionPool>(conf);
     registry.pools.emplace(key, pool);
     DEBUG(logger) << "HttpClient create pool, key=" << key << " ssl=" << (scheme == "https");
     return pool;

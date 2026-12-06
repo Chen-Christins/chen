@@ -663,6 +663,17 @@ int HttpConnection::sendRequest(HttpRequest::ptr req)
     return writeFixSize(data.c_str(), data.size());
 }
 
+HttpConnectionPool::HttpConnectionPool(const HttpConnectionPoolConf& conf)
+    : HttpConnectionPool(conf.host,
+          conf.vhost,
+          conf.port,
+          conf.max_size,
+          conf.max_alive_time,
+          conf.max_request,
+          conf.ssl)
+{
+}
+
 HttpConnectionPool::HttpConnectionPool(
     const std::string& host,
     const std::string& vhost,

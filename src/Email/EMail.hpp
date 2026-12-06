@@ -32,9 +32,29 @@ private:
     std::string content_;
 };
 
+/**
+ * @brief 邮件构造参数
+ * @note 字段与 EMail 的 setter 一一对应，避免 Create() 的长参数列表
+ */
+struct EMailConf {
+    typedef std::shared_ptr<EMailConf> ptr;
+
+    std::string from_address;
+    std::string from_passwd;
+    std::string title;
+    std::string body;
+    std::vector<std::string> to_address;
+    std::vector<std::string> cc_address;
+    std::vector<std::string> bcc_address;
+};
+
 class EMail {
 public:
     typedef std::shared_ptr<EMail> ptr;
+
+    static EMail::ptr Create(const EMailConf& conf);
+
+    /// 兼容旧签名，新业务代码建议使用 EMailConf 版本
     static EMail::ptr Create(
         const std::string& from_address,
         const std::string& from_passwd,

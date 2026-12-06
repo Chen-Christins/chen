@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### 邮件（增强）
+
+- **新增** `EMailConf` 结构体与 `EMail::Create(const EMailConf&)`：把发件人、标题、正文、收件人
+  等字段收敛到一个结构体，业务侧不用再为 `Create()` 数 7 个位置参数；原 7 参数 `Create()`
+  保留为兼容重载，内部转调结构体版本
+
+### 流式压缩（增强）
+
+- **新增** `ZlibStreamConf` 结构体与 `ZlibStream::Create(const ZlibStreamConf&)`：把 `encode` /
+  `buff_size` / `type` / `level` / `window_bits` / `memlevel` / `strategy` 收敛到一个结构体，
+  字段默认值与旧签名一致；原 7 参数 `Create()` 保留为兼容重载，内部转调结构体版本，
+  `CreateGzip()` / `CreateZlib()` / `CreateDeflate()` 行为不变
+- **测试** `TestCompressUtil.cpp` 新增两个用例：`zlibstream.create_with_conf_roundtrip`（结构体版本
+  gzip 压缩后解压还原）、`zlibstream.conf_matches_legacy_create`（参数一致时结构体与旧签名产出
+  完全相同的压缩数据）
+
+### HTTP（增强）
+
+- **新增** `HttpConnectionPoolConf` 结构体与 `HttpConnectionPool(const HttpConnectionPoolConf&)`：
+  把 `host` / `vhost` / `port` / `max_size` / `max_alive_time` / `max_request` / `ssl` 收敛到
+  结构体，原 7 参数构造函数保留为兼容重载；`HttpClient` 内部创建连接池改用结构体版本
+
 ### 协程调度（修复）
 
 - **修复** `Scheduler::schedule()` 无条件把协程放进任务队列，而 `Fiber::YieldToHold()` / `YieldToReady()`
