@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18..3.22)
-project(chen VERSION 1.6.0)
+project(chen VERSION 1.7.0)
 
 set(ROOT_DIR ${PROJECT_SOURCE_DIR})
 

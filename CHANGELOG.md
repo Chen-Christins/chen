@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v1.7.0 (2026-12-06)
 
 ### 邮件（增强）
 
