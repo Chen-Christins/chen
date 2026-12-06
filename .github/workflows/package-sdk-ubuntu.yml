@@ -36,11 +36,13 @@ jobs:
             autoconf \
             automake \
             cmake \
+            ninja-build \
             libboost-all-dev \
             libsqlite3-dev \
             libssl-dev \
             libevent-dev \
             libmysqlclient-dev \
+            libpq-dev \
             redis \
             libnghttp2-dev \
             git \
